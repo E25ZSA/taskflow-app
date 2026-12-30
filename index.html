@@ -11,7 +11,7 @@
     </style>
 </head>
 <body class="bg-slate-50 text-slate-800 min-h-screen py-8 px-4">
-    <div class="max-w-4xl mx-auto">
+    <div class="max-w-5xl mx-auto">
         <!-- Header -->
         <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
             <div>
@@ -22,13 +22,16 @@
             </div>
             <div class="flex flex-wrap items-center gap-2 text-sm">
                 <div class="bg-white px-3 py-2 rounded-lg shadow-sm border border-slate-200">
-                    ทั้งหมด: <span id="stat-total" class="font-bold text-slate-900">0</span>
+                    ใช้งานอยู่: <span id="stat-total" class="font-bold text-slate-900">0</span>
                 </div>
                 <div class="bg-white px-3 py-2 rounded-lg shadow-sm border border-slate-200">
                     รอดำเนินการ: <span id="stat-pending" class="font-bold text-amber-600">0</span>
                 </div>
                 <div class="bg-white px-3 py-2 rounded-lg shadow-sm border border-slate-200">
                     เสร็จสิ้น: <span id="stat-done" class="font-bold text-emerald-600">0</span>
+                </div>
+                <div class="bg-white px-3 py-2 rounded-lg shadow-sm border border-slate-200">
+                    เก็บถาวร: <span id="stat-archived" class="font-bold text-slate-500">0</span>
                 </div>
             </div>
         </div>
@@ -73,25 +76,40 @@
                 </button>
             </form>
 
-            <div class="flex flex-col sm:flex-row justify-between items-center mb-4 gap-3">
-                <div class="flex gap-2" id="filter-buttons">
+            <!-- ตัวกรองแบบผสม -->
+            <div class="flex flex-col lg:flex-row justify-between items-stretch lg:items-center mb-4 gap-3">
+                <div class="flex flex-wrap gap-2" id="filter-buttons">
                     <button type="button" data-filter="all" class="filter-btn bg-slate-800 text-white px-3 py-1.5 rounded-lg text-sm">ทั้งหมด</button>
                     <button type="button" data-filter="pending" class="filter-btn bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 px-3 py-1.5 rounded-lg text-sm">รอดำเนินการ</button>
                     <button type="button" data-filter="done" class="filter-btn bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 px-3 py-1.5 rounded-lg text-sm">เสร็จสิ้น</button>
+                    <button type="button" data-filter="archived" class="filter-btn bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 px-3 py-1.5 rounded-lg text-sm">เก็บถาวร</button>
                 </div>
-                <input type="text" id="search-input" placeholder="ค้นหาชื่องาน..."
-                    class="w-full sm:w-64 px-3 py-1.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                <div class="flex flex-col sm:flex-row gap-2">
+                    <select id="category-filter" class="px-3 py-1.5 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        <option value="all">ทุกหมวดหมู่</option>
+                        <option value="ทั่วไป">ทั่วไป</option>
+                        <option value="IT Support">IT Support</option>
+                        <option value="พัฒนาระบบ">พัฒนาระบบ</option>
+                        <option value="เอกสาร">เอกสาร</option>
+                    </select>
+                    <input type="text" id="search-input" placeholder="ค้นหาชื่องาน..."
+                        class="w-full sm:w-56 px-3 py-1.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    <button type="button" id="reset-filters-btn" class="px-3 py-1.5 border border-slate-200 rounded-lg text-sm text-slate-600 hover:bg-slate-100 bg-white">
+                        ล้างตัวกรอง
+                    </button>
+                </div>
             </div>
 
+            <!-- ตารางแสดงผล -->
             <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-x-auto">
                 <table class="w-full text-left border-collapse">
                     <thead>
                         <tr class="bg-slate-100 text-slate-600 text-xs uppercase border-b border-slate-200">
                             <th class="p-3 w-12 text-center">สถานะ</th>
                             <th class="p-3">ชื่องาน</th>
-                            <th class="p-3 w-32">หมวดหมู่</th>
-                            <th class="p-3 w-28 text-center">ความสำคัญ</th>
-                            <th class="p-3 w-24 text-center">จัดการ</th>
+                            <th class="p-3 w-36">หมวดหมู่</th>
+                            <th class="p-3 w-32 text-center">ความสำคัญ</th>
+                            <th class="p-3 w-36 text-center">จัดการ</th>
                         </tr>
                     </thead>
                     <tbody id="task-list" class="divide-y divide-slate-100 text-sm">
@@ -111,7 +129,7 @@
         } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
         import {
             getFirestore, collection, addDoc, onSnapshot,
-            updateDoc, deleteDoc, doc, serverTimestamp, query, where, orderBy
+            updateDoc, doc, serverTimestamp, query, where, orderBy
         } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
         function escapeHtml(text = "") {
@@ -158,7 +176,9 @@
         let unsubscribeTasks = null;
         let allTasks = [];
         let currentFilter = "all";
+        let categoryFilter = "all";
         let searchQuery = "";
+        let editingTaskId = null;
 
         if (!isConfigured) {
             showBanner("ไม่พบไฟล์ firebase-config.js — กรุณาตั้งค่า Actions secrets/variables แล้วรัน Workflow Deploy Pages", "warning");
@@ -196,6 +216,7 @@
 
                 currentUser = user;
                 allTasks = [];
+                editingTaskId = null;
 
                 if (!user) {
                     authStatus.textContent = "ยังไม่ได้เข้าสู่ระบบ — กรุณาล็อกอินเพื่อดูรายการงานของคุณ";
@@ -250,9 +271,11 @@
                     category,
                     priority,
                     completed: false,
+                    archived: false,
                     createdAt: serverTimestamp()
                 });
                 e.target.reset();
+                showBanner("เพิ่มรายการงานเรียบร้อยแล้ว", "success");
             } catch (err) {
                 showBanner("บันทึกข้อมูลไม่สำเร็จ: " + err.message, "error");
             }
@@ -267,59 +290,137 @@
             }
         };
 
-        window.deleteTask = async (id) => {
+        window.toggleArchive = async (id, currentArchived) => {
             if (!currentUser || !db) return;
-            if (!confirm("ยืนยันการลบรายการนี้?")) return;
             try {
-                await deleteDoc(doc(db, "tasks", id));
+                await updateDoc(doc(db, "tasks", id), { archived: !currentArchived });
+                if (editingTaskId === id) editingTaskId = null;
+                showBanner(!currentArchived ? "ย้ายรายการไปเก็บถาวรแล้ว" : "กู้คืนรายการกลับมาใช้งานแล้ว", "success");
             } catch (err) {
-                showBanner("ลบรายการไม่สำเร็จ: " + err.message, "error");
+                showBanner("เปลี่ยนสถานะเก็บถาวรไม่สำเร็จ: " + err.message, "error");
+            }
+        };
+
+        window.startEditTask = (id) => {
+            editingTaskId = id;
+            renderTasks();
+        };
+
+        window.cancelEditTask = () => {
+            editingTaskId = null;
+            renderTasks();
+        };
+
+        window.saveEditTask = async (id) => {
+            if (!currentUser || !db) return;
+            const titleInput = document.getElementById(`edit-title-${id}`);
+            const categorySelect = document.getElementById(`edit-category-${id}`);
+            const prioritySelect = document.getElementById(`edit-priority-${id}`);
+            if (!titleInput || !categorySelect || !prioritySelect) return;
+
+            const title = titleInput.value.trim();
+            if (!title) {
+                showBanner("ชื่องานห้ามว่าง", "warning");
+                return;
+            }
+
+            try {
+                await updateDoc(doc(db, "tasks", id), {
+                    title,
+                    category: categorySelect.value,
+                    priority: prioritySelect.value
+                });
+                editingTaskId = null;
+                showBanner("บันทึกการแก้ไขเรียบร้อยแล้ว", "success");
+            } catch (err) {
+                showBanner("แก้ไขไม่สำเร็จ: " + err.message, "error");
             }
         };
 
         function updateStats() {
-            const total = allTasks.length;
-            const done = allTasks.filter(t => t.completed).length;
-            document.getElementById("stat-total").textContent = total;
-            document.getElementById("stat-pending").textContent = total - done;
+            const activeTasks = allTasks.filter(t => !t.archived);
+            const done = activeTasks.filter(t => t.completed).length;
+            const archived = allTasks.filter(t => Boolean(t.archived)).length;
+            document.getElementById("stat-total").textContent = activeTasks.length;
+            document.getElementById("stat-pending").textContent = activeTasks.length - done;
             document.getElementById("stat-done").textContent = done;
+            document.getElementById("stat-archived").textContent = archived;
         }
 
         function renderTasks() {
             updateStats();
 
             const filtered = allTasks.filter(task => {
+                const isArchived = Boolean(task.archived);
                 const matchFilter =
+                    currentFilter === "archived" ? isArchived :
+                    isArchived ? false :
                     currentFilter === "all" ? true :
-                    currentFilter === "done" ? task.completed : !task.completed;
+                    currentFilter === "done" ? Boolean(task.completed) : !task.completed;
+
+                const matchCategory = categoryFilter === "all" ? true : task.category === categoryFilter;
                 const matchSearch = (task.title || "").toLowerCase().includes(searchQuery.toLowerCase());
-                return matchFilter && matchSearch;
+                return matchFilter && matchCategory && matchSearch;
             });
 
             const listEl = document.getElementById("task-list");
             if (filtered.length === 0) {
-                listEl.innerHTML = `<tr><td colspan="5" class="p-6 text-center text-slate-400">ไม่พบรายการงานของบัญชีนี้</td></tr>`;
+                listEl.innerHTML = `<tr><td colspan="5" class="p-6 text-center text-slate-400">ไม่พบรายการงานตามเงื่อนไขที่เลือก</td></tr>`;
                 return;
             }
 
             listEl.innerHTML = filtered.map(task => {
-                const priorityClass =
-                    task.priority === "สูง" ? "bg-red-100 text-red-700" :
-                    task.priority === "ต่ำ" ? "bg-slate-100 text-slate-600" : "bg-amber-100 text-amber-700";
+                const isArchived = Boolean(task.archived);
                 const safeId = escapeHtml(task.id);
                 const safeTitle = escapeHtml(task.title);
                 const safeCategory = escapeHtml(task.category);
                 const safePriority = escapeHtml(task.priority);
 
+                if (editingTaskId === task.id) {
+                    return `
+                    <tr class="bg-blue-50/50">
+                        <td class="p-3 text-center">
+                            <input type="checkbox" ${task.completed ? "checked" : ""} disabled class="w-4 h-4 accent-blue-600">
+                        </td>
+                        <td class="p-3">
+                            <input id="edit-title-${safeId}" type="text" maxlength="200" value="${safeTitle}"
+                                class="w-full px-2.5 py-1.5 border border-blue-300 rounded-lg text-sm bg-white">
+                        </td>
+                        <td class="p-3">
+                            <select id="edit-category-${safeId}" class="w-full px-2 py-1.5 border border-blue-300 rounded-lg text-sm bg-white">
+                                ${["ทั่วไป", "IT Support", "พัฒนาระบบ", "เอกสาร"].map(cat =>
+                                    `<option value="${cat}" ${task.category === cat ? "selected" : ""}>${cat}</option>`
+                                ).join("")}
+                            </select>
+                        </td>
+                        <td class="p-3 text-center">
+                            <select id="edit-priority-${safeId}" class="px-2 py-1.5 border border-blue-300 rounded-lg text-sm bg-white">
+                                ${["ปกติ", "สูง", "ต่ำ"].map(prio =>
+                                    `<option value="${prio}" ${task.priority === prio ? "selected" : ""}>${prio}</option>`
+                                ).join("")}
+                            </select>
+                        </td>
+                        <td class="p-3 text-center whitespace-nowrap space-x-2">
+                            <button type="button" onclick="saveEditTask('${safeId}')" class="text-xs font-medium text-emerald-700 hover:underline">บันทึก</button>
+                            <button type="button" onclick="cancelEditTask()" class="text-xs text-slate-500 hover:underline">ยกเลิก</button>
+                        </td>
+                    </tr>`;
+                }
+
+                const priorityClass =
+                    task.priority === "สูง" ? "bg-red-100 text-red-700" :
+                    task.priority === "ต่ำ" ? "bg-slate-100 text-slate-600" : "bg-amber-100 text-amber-700";
+
                 return `
-                <tr class="hover:bg-slate-50 transition">
+                <tr class="hover:bg-slate-50 transition ${isArchived ? "bg-slate-50/70" : ""}">
                     <td class="p-3 text-center">
-                        <input type="checkbox" ${task.completed ? "checked" : ""}
+                        <input type="checkbox" ${task.completed ? "checked" : ""} ${isArchived ? "disabled" : ""}
                             onchange="toggleTask('${safeId}', ${Boolean(task.completed)})"
-                            class="w-4 h-4 accent-blue-600 cursor-pointer">
+                            class="w-4 h-4 accent-blue-600 cursor-pointer disabled:opacity-40">
                     </td>
                     <td class="p-3 font-medium ${task.completed ? "line-through text-slate-400" : "text-slate-800"}">
                         ${safeTitle}
+                        ${isArchived ? `<span class="ml-2 text-[11px] bg-slate-200 text-slate-600 px-1.5 py-0.5 rounded">เก็บถาวร</span>` : ""}
                     </td>
                     <td class="p-3">
                         <span class="text-xs bg-blue-50 text-blue-700 px-2 py-1 rounded">${safeCategory}</span>
@@ -327,8 +428,12 @@
                     <td class="p-3 text-center">
                         <span class="text-xs font-medium px-2 py-1 rounded-full ${priorityClass}">${safePriority}</span>
                     </td>
-                    <td class="p-3 text-center">
-                        <button type="button" onclick="deleteTask('${safeId}')" class="text-xs text-red-500 hover:text-red-700 hover:underline">ลบ</button>
+                    <td class="p-3 text-center whitespace-nowrap space-x-2">
+                        ${!isArchived ? `<button type="button" onclick="startEditTask('${safeId}')" class="text-xs text-blue-600 hover:underline">แก้ไข</button>` : ""}
+                        <button type="button" onclick="toggleArchive('${safeId}', ${isArchived})"
+                            class="text-xs ${isArchived ? "text-emerald-700" : "text-amber-700"} hover:underline">
+                            ${isArchived ? "กู้คืน" : "เก็บถาวร"}
+                        </button>
                     </td>
                 </tr>`;
             }).join("");
@@ -341,12 +446,34 @@
                 });
                 e.target.className = "filter-btn bg-slate-800 text-white px-3 py-1.5 rounded-lg text-sm";
                 currentFilter = e.target.dataset.filter;
+                editingTaskId = null;
                 renderTasks();
             });
         });
 
+        document.getElementById("category-filter").addEventListener("change", (e) => {
+            categoryFilter = e.target.value;
+            renderTasks();
+        });
+
         document.getElementById("search-input").addEventListener("input", (e) => {
             searchQuery = e.target.value;
+            renderTasks();
+        });
+
+        document.getElementById("reset-filters-btn").addEventListener("click", () => {
+            currentFilter = "all";
+            categoryFilter = "all";
+            searchQuery = "";
+            editingTaskId = null;
+            document.getElementById("category-filter").value = "all";
+            document.getElementById("search-input").value = "";
+            document.querySelectorAll(".filter-btn").forEach(b => {
+                const isAll = b.dataset.filter === "all";
+                b.className = isAll
+                    ? "filter-btn bg-slate-800 text-white px-3 py-1.5 rounded-lg text-sm"
+                    : "filter-btn bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 px-3 py-1.5 rounded-lg text-sm";
+            });
             renderTasks();
         });
     </script>
