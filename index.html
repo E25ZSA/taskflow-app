@@ -49,8 +49,11 @@
             </div>
         </div>
 
-        <!-- แถบแจ้งเตือนสถานะ -->
-        <div id="status-banner" class="hidden mb-4 p-3 rounded-lg text-sm border"></div>
+        <!-- แถบแจ้งเตือนสถานะ / Progress -->
+        <div id="status-banner" class="hidden mb-4 p-3 rounded-lg text-sm border flex items-center gap-2">
+            <span id="status-spinner" class="hidden w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin shrink-0"></span>
+            <span id="status-text"></span>
+        </div>
 
         <!-- Workspace -->
         <div id="app-workspace" class="hidden">
@@ -71,7 +74,7 @@
                     <option value="ต่ำ">ต่ำ</option>
                 </select>
 
-                <button type="submit" id="submit-btn" class="md:col-span-2 bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-lg transition text-sm">
+                <button type="submit" id="submit-btn" class="md:col-span-2 bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-lg transition text-sm disabled:opacity-60 disabled:cursor-not-allowed">
                     + เพิ่มงาน
                 </button>
             </form>
@@ -109,7 +112,7 @@
                             <th class="p-3">ชื่องาน</th>
                             <th class="p-3 w-36">หมวดหมู่</th>
                             <th class="p-3 w-32 text-center">ความสำคัญ</th>
-                            <th class="p-3 w-36 text-center">จัดการ</th>
+                            <th class="p-3 w-40 text-center">จัดการ</th>
                         </tr>
                     </thead>
                     <tbody id="task-list" class="divide-y divide-slate-100 text-sm">
@@ -138,26 +141,32 @@
             return div.innerHTML;
         }
 
-        function showBanner(message, type = "warning") {
+        function showBanner(message, type = "warning", loading = false) {
             const banner = document.getElementById("status-banner");
+            const spinner = document.getElementById("status-spinner");
+            const textEl = document.getElementById("status-text");
             const styles = {
                 warning: "bg-amber-50 border-amber-200 text-amber-800",
                 error: "bg-red-50 border-red-200 text-red-700",
-                success: "bg-emerald-50 border-emerald-200 text-emerald-700"
+                success: "bg-emerald-50 border-emerald-200 text-emerald-700",
+                info: "bg-blue-50 border-blue-200 text-blue-800"
             };
-            banner.className = `mb-4 p-3 rounded-lg text-sm border ${styles[type] || styles.warning}`;
-            banner.textContent = message;
+            banner.className = `mb-4 p-3 rounded-lg text-sm border flex items-center gap-2 ${styles[type] || styles.warning}`;
+            textEl.textContent = message;
+            spinner.classList.toggle("hidden", !loading);
             banner.classList.remove("hidden");
         }
 
         function hideBanner() {
             document.getElementById("status-banner").classList.add("hidden");
+            document.getElementById("status-spinner").classList.add("hidden");
         }
 
         const loginBtn = document.getElementById("login-btn");
         const logoutBtn = document.getElementById("logout-btn");
         const authStatus = document.getElementById("auth-status");
         const workspace = document.getElementById("app-workspace");
+        const submitBtn = document.getElementById("submit-btn");
 
         let firebaseConfig = null;
         try {
@@ -179,6 +188,8 @@
         let categoryFilter = "all";
         let searchQuery = "";
         let editingTaskId = null;
+        let savingTaskId = null;
+        let savingAction = null; // "create" | "edit" | "toggle" | "archive"
 
         if (!isConfigured) {
             showBanner("ไม่พบไฟล์ firebase-config.js — กรุณาตั้งค่า Actions secrets/variables แล้วรัน Workflow Deploy Pages", "warning");
@@ -217,6 +228,8 @@
                 currentUser = user;
                 allTasks = [];
                 editingTaskId = null;
+                savingTaskId = null;
+                savingAction = null;
 
                 if (!user) {
                     authStatus.textContent = "ยังไม่ได้เข้าสู่ระบบ — กรุณาล็อกอินเพื่อดูรายการงานของคุณ";
@@ -231,7 +244,7 @@
                 loginBtn.classList.add("hidden");
                 logoutBtn.classList.remove("hidden");
                 workspace.classList.remove("hidden");
-                hideBanner();
+                showBanner("กำลังโหลดรายการงานจาก Firestore...", "info", true);
 
                 const q = query(
                     tasksRef,
@@ -241,6 +254,9 @@
 
                 unsubscribeTasks = onSnapshot(q, (snapshot) => {
                     allTasks = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+                    if (savingAction === null) {
+                        hideBanner();
+                    }
                     renderTasks();
                 }, (error) => {
                     console.error("Firestore Error:", error);
@@ -257,12 +273,17 @@
 
         document.getElementById("task-form").addEventListener("submit", async (e) => {
             e.preventDefault();
-            if (!currentUser || !tasksRef) return;
+            if (!currentUser || !tasksRef || savingAction) return;
 
             const title = document.getElementById("task-title").value.trim();
             const category = document.getElementById("task-category").value;
             const priority = document.getElementById("task-priority").value;
             if (!title) return;
+
+            savingAction = "create";
+            submitBtn.disabled = true;
+            submitBtn.textContent = "กำลังบันทึก...";
+            showBanner("กำลังเพิ่มรายการงานใหม่...", "info", true);
 
             try {
                 await addDoc(tasksRef, {
@@ -278,41 +299,84 @@
                 showBanner("เพิ่มรายการงานเรียบร้อยแล้ว", "success");
             } catch (err) {
                 showBanner("บันทึกข้อมูลไม่สำเร็จ: " + err.message, "error");
+            } finally {
+                savingAction = null;
+                submitBtn.disabled = false;
+                submitBtn.textContent = "+ เพิ่มงาน";
             }
         });
 
         window.toggleTask = async (id, currentStatus) => {
-            if (!currentUser || !db) return;
+            if (!currentUser || !db || savingTaskId) return;
+            const existing = allTasks.find(t => t.id === id);
+
+            savingTaskId = id;
+            savingAction = "toggle";
+            renderTasks();
+            showBanner("กำลังอัปเดตสถานะงาน...", "info", true);
+
             try {
-                await updateDoc(doc(db, "tasks", id), { completed: !currentStatus });
+                await updateDoc(doc(db, "tasks", id), {
+                    completed: !currentStatus,
+                    archived: Boolean(existing?.archived)
+                });
+                showBanner("อัปเดตสถานะเรียบร้อยแล้ว", "success");
             } catch (err) {
                 showBanner("อัปเดตสถานะไม่สำเร็จ: " + err.message, "error");
+            } finally {
+                savingTaskId = null;
+                savingAction = null;
+                renderTasks();
             }
         };
 
         window.toggleArchive = async (id, currentArchived) => {
-            if (!currentUser || !db) return;
+            if (!currentUser || !db || savingTaskId) return;
+
+            savingTaskId = id;
+            savingAction = "archive";
+            renderTasks();
+            showBanner(!currentArchived ? "กำลังย้ายรายการไปเก็บถาวร..." : "กำลังกู้คืนรายการ...", "info", true);
+
             try {
                 await updateDoc(doc(db, "tasks", id), { archived: !currentArchived });
                 if (editingTaskId === id) editingTaskId = null;
                 showBanner(!currentArchived ? "ย้ายรายการไปเก็บถาวรแล้ว" : "กู้คืนรายการกลับมาใช้งานแล้ว", "success");
             } catch (err) {
                 showBanner("เปลี่ยนสถานะเก็บถาวรไม่สำเร็จ: " + err.message, "error");
+            } finally {
+                savingTaskId = null;
+                savingAction = null;
+                renderTasks();
             }
         };
 
         window.startEditTask = (id) => {
+            if (savingTaskId) return;
             editingTaskId = id;
             renderTasks();
+            const input = document.getElementById(`edit-title-${id}`);
+            if (input) input.focus();
         };
 
         window.cancelEditTask = () => {
+            if (savingTaskId) return;
             editingTaskId = null;
             renderTasks();
         };
 
+        window.handleEditKeydown = (event, id) => {
+            if (event.key === "Enter") {
+                event.preventDefault();
+                window.saveEditTask(id);
+            } else if (event.key === "Escape") {
+                event.preventDefault();
+                window.cancelEditTask();
+            }
+        };
+
         window.saveEditTask = async (id) => {
-            if (!currentUser || !db) return;
+            if (!currentUser || !db || savingTaskId) return;
             const titleInput = document.getElementById(`edit-title-${id}`);
             const categorySelect = document.getElementById(`edit-category-${id}`);
             const prioritySelect = document.getElementById(`edit-priority-${id}`);
@@ -324,6 +388,11 @@
                 return;
             }
 
+            savingTaskId = id;
+            savingAction = "edit";
+            renderTasks();
+            showBanner("กำลังบันทึกการแก้ไข...", "info", true);
+
             try {
                 await updateDoc(doc(db, "tasks", id), {
                     title,
@@ -334,6 +403,10 @@
                 showBanner("บันทึกการแก้ไขเรียบร้อยแล้ว", "success");
             } catch (err) {
                 showBanner("แก้ไขไม่สำเร็จ: " + err.message, "error");
+            } finally {
+                savingTaskId = null;
+                savingAction = null;
+                renderTasks();
             }
         };
 
@@ -371,38 +444,48 @@
 
             listEl.innerHTML = filtered.map(task => {
                 const isArchived = Boolean(task.archived);
+                const isRowSaving = savingTaskId === task.id;
+                const anyRowSaving = Boolean(savingTaskId);
                 const safeId = escapeHtml(task.id);
                 const safeTitle = escapeHtml(task.title);
                 const safeCategory = escapeHtml(task.category);
                 const safePriority = escapeHtml(task.priority);
 
                 if (editingTaskId === task.id) {
+                    const isSavingEdit = isRowSaving && savingAction === "edit";
                     return `
-                    <tr class="bg-blue-50/50">
+                    <tr class="bg-blue-50/70">
                         <td class="p-3 text-center">
-                            <input type="checkbox" ${task.completed ? "checked" : ""} disabled class="w-4 h-4 accent-blue-600">
+                            <span class="inline-flex items-center justify-center w-4 h-4 ${isSavingEdit ? "border-2 border-blue-600 border-t-transparent rounded-full animate-spin" : ""}">
+                                ${isSavingEdit ? "" : `<input type="checkbox" ${task.completed ? "checked" : ""} disabled class="w-4 h-4 accent-blue-600">`}
+                            </span>
                         </td>
                         <td class="p-3">
-                            <input id="edit-title-${safeId}" type="text" maxlength="200" value="${safeTitle}"
-                                class="w-full px-2.5 py-1.5 border border-blue-300 rounded-lg text-sm bg-white">
+                            <input id="edit-title-${safeId}" type="text" maxlength="200" value="${safeTitle}" ${isSavingEdit ? "disabled" : ""}
+                                onkeydown="handleEditKeydown(event, '${safeId}')"
+                                class="w-full px-2.5 py-1.5 border border-blue-300 rounded-lg text-sm bg-white disabled:bg-slate-100">
                         </td>
                         <td class="p-3">
-                            <select id="edit-category-${safeId}" class="w-full px-2 py-1.5 border border-blue-300 rounded-lg text-sm bg-white">
+                            <select id="edit-category-${safeId}" ${isSavingEdit ? "disabled" : ""} class="w-full px-2 py-1.5 border border-blue-300 rounded-lg text-sm bg-white disabled:bg-slate-100">
                                 ${["ทั่วไป", "IT Support", "พัฒนาระบบ", "เอกสาร"].map(cat =>
                                     `<option value="${cat}" ${task.category === cat ? "selected" : ""}>${cat}</option>`
                                 ).join("")}
                             </select>
                         </td>
                         <td class="p-3 text-center">
-                            <select id="edit-priority-${safeId}" class="px-2 py-1.5 border border-blue-300 rounded-lg text-sm bg-white">
+                            <select id="edit-priority-${safeId}" ${isSavingEdit ? "disabled" : ""} class="px-2 py-1.5 border border-blue-300 rounded-lg text-sm bg-white disabled:bg-slate-100">
                                 ${["ปกติ", "สูง", "ต่ำ"].map(prio =>
                                     `<option value="${prio}" ${task.priority === prio ? "selected" : ""}>${prio}</option>`
                                 ).join("")}
                             </select>
                         </td>
                         <td class="p-3 text-center whitespace-nowrap space-x-2">
-                            <button type="button" onclick="saveEditTask('${safeId}')" class="text-xs font-medium text-emerald-700 hover:underline">บันทึก</button>
-                            <button type="button" onclick="cancelEditTask()" class="text-xs text-slate-500 hover:underline">ยกเลิก</button>
+                            <button type="button" ${isSavingEdit ? "disabled" : ""} onclick="saveEditTask('${safeId}')"
+                                class="text-xs font-medium text-emerald-700 hover:underline disabled:opacity-50">
+                                ${isSavingEdit ? "กำลังบันทึก..." : "บันทึก"}
+                            </button>
+                            <button type="button" ${isSavingEdit ? "disabled" : ""} onclick="cancelEditTask()"
+                                class="text-xs text-slate-500 hover:underline disabled:opacity-50">ยกเลิก</button>
                         </td>
                     </tr>`;
                 }
@@ -411,12 +494,18 @@
                     task.priority === "สูง" ? "bg-red-100 text-red-700" :
                     task.priority === "ต่ำ" ? "bg-slate-100 text-slate-600" : "bg-amber-100 text-amber-700";
 
+                const isToggling = isRowSaving && savingAction === "toggle";
+                const isArchiving = isRowSaving && savingAction === "archive";
+
                 return `
-                <tr class="hover:bg-slate-50 transition ${isArchived ? "bg-slate-50/70" : ""}">
+                <tr class="hover:bg-slate-50 transition ${isArchived ? "bg-slate-50/70" : ""} ${isRowSaving ? "opacity-75" : ""}">
                     <td class="p-3 text-center">
-                        <input type="checkbox" ${task.completed ? "checked" : ""} ${isArchived ? "disabled" : ""}
-                            onchange="toggleTask('${safeId}', ${Boolean(task.completed)})"
-                            class="w-4 h-4 accent-blue-600 cursor-pointer disabled:opacity-40">
+                        ${isToggling
+                            ? `<span class="inline-block w-4 h-4 border-2 border-blue-600 border-t-transparent rounded-full animate-spin"></span>`
+                            : `<input type="checkbox" ${task.completed ? "checked" : ""} ${(isArchived || anyRowSaving) ? "disabled" : ""}
+                                onchange="toggleTask('${safeId}', ${Boolean(task.completed)})"
+                                class="w-4 h-4 accent-blue-600 cursor-pointer disabled:opacity-40">`
+                        }
                     </td>
                     <td class="p-3 font-medium ${task.completed ? "line-through text-slate-400" : "text-slate-800"}">
                         ${safeTitle}
@@ -429,10 +518,10 @@
                         <span class="text-xs font-medium px-2 py-1 rounded-full ${priorityClass}">${safePriority}</span>
                     </td>
                     <td class="p-3 text-center whitespace-nowrap space-x-2">
-                        ${!isArchived ? `<button type="button" onclick="startEditTask('${safeId}')" class="text-xs text-blue-600 hover:underline">แก้ไข</button>` : ""}
-                        <button type="button" onclick="toggleArchive('${safeId}', ${isArchived})"
-                            class="text-xs ${isArchived ? "text-emerald-700" : "text-amber-700"} hover:underline">
-                            ${isArchived ? "กู้คืน" : "เก็บถาวร"}
+                        ${!isArchived ? `<button type="button" ${anyRowSaving ? "disabled" : ""} onclick="startEditTask('${safeId}')" class="text-xs text-blue-600 hover:underline disabled:opacity-40">แก้ไข</button>` : ""}
+                        <button type="button" ${anyRowSaving ? "disabled" : ""} onclick="toggleArchive('${safeId}', ${isArchived})"
+                            class="text-xs ${isArchived ? "text-emerald-700" : "text-amber-700"} hover:underline disabled:opacity-40">
+                            ${isArchiving ? (isArchived ? "กำลังกู้คืน..." : "กำลังเก็บ...") : (isArchived ? "กู้คืน" : "เก็บถาวร")}
                         </button>
                     </td>
                 </tr>`;
@@ -441,6 +530,7 @@
 
         document.querySelectorAll(".filter-btn").forEach(btn => {
             btn.addEventListener("click", (e) => {
+                if (savingTaskId) return;
                 document.querySelectorAll(".filter-btn").forEach(b => {
                     b.className = "filter-btn bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 px-3 py-1.5 rounded-lg text-sm";
                 });
@@ -462,6 +552,7 @@
         });
 
         document.getElementById("reset-filters-btn").addEventListener("click", () => {
+            if (savingTaskId) return;
             currentFilter = "all";
             categoryFilter = "all";
             searchQuery = "";
